@@ -20,6 +20,7 @@
   .grid.one { grid-template-columns: 1fr; }
   .grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--cell); border-radius: 6px; }
   .grid.one img { aspect-ratio: auto; }
+  @media (min-width: 720px) { .grid { grid-template-columns: repeat(4, 1fr); } .grid.one { grid-template-columns: repeat(2, 1fr); } }
   .msg { text-align: center; padding: 60px 20px; color: var(--sub); font-size: 16px; line-height: 1.7; }
   .msg b { display: block; color: var(--text); font-size: 20px; margin-bottom: 8px; }
   .spin { width: 42px; height: 42px; margin: 0 auto 14px; border-radius: 50%;
@@ -53,7 +54,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var photos = [], cur = 0, busyTries = 0;
   var thumb = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w900'; };
-  var full = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w2400'; };
+  var full = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w1800'; };
 
   function fail(m) { $('msg').innerHTML = '<b>写真を開けませんでした</b>' + m + '<br>電波の良い所でもう一度開いてください。'; }
 
@@ -93,7 +94,12 @@
     history.pushState({ v: 1 }, '');   // ｽﾏﾎの「戻る」で一覧へ戻れるように
   }
   function paint() {
-    $('big').src = full(photos[cur]);
+    // 一覧で読み込み済みの写真をすぐ出し、高画質が届いたら差し替える (読み込み中に黒い画面にしない)
+    var id = photos[cur], big = $('big');
+    big.src = thumb(id);
+    var hi = new Image();
+    hi.onload = function () { if (photos[cur] === id) big.src = hi.src; };
+    hi.src = full(id);
     $('pos').textContent = (cur + 1) + ' / ' + photos.length;
     [cur - 1, cur + 1].forEach(function (j) { if (j >= 0 && j < photos.length) { var p = new Image(); p.src = full(photos[j]); } });
   }
