@@ -26,10 +26,22 @@
   .spin { width: 42px; height: 42px; margin: 0 auto 14px; border-radius: 50%;
     border: 5px solid rgba(91,156,245,.25); border-top-color: var(--blue); animation: r 1s linear infinite; }
   @keyframes r { to { transform: rotate(360deg); } }
+  /* 使い方の案内 (数秒だけ重ねて出す。押すと消える) */
+  .tip { position: fixed; left: 50%; bottom: 28px; z-index: 30; transform: translateX(-50%);
+    width: min(92vw, 420px); padding: 16px 18px; border-radius: 16px; background: rgba(20,24,30,.94);
+    border: 1px solid rgba(255,255,255,.15); box-shadow: 0 6px 24px rgba(0,0,0,.5);
+    font-size: 16px; line-height: 1.7; color: #fff; opacity: 0; pointer-events: none; transition: opacity .4s; }
+  .tip.on { opacity: 1; pointer-events: auto; }
+  .tip div { display: flex; gap: 10px; align-items: baseline; }
+  .tip .i { flex: 0 0 1.6em; text-align: center; }
+  .tip .bar { height: 3px; margin-top: 10px; border-radius: 2px; background: var(--blue); transform-origin: left; }
+  .tip.on .bar { animation: shrink linear forwards; animation-duration: inherit; }
+  @keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
   /* 全画面で 1 枚ずつ */
-  .view { position: fixed; inset: 0; z-index: 10; background: #000; display: none; touch-action: none; }
+  .view { position: fixed; inset: 0; z-index: 10; background: #000; display: none; touch-action: none; overflow: hidden; }
   .view.on { display: block; }
-  .view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+  .view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none;
+    -webkit-user-drag: none; transform-origin: 50% 50%; will-change: transform; }
   .view .cnt { position: absolute; top: 10px; left: 0; right: 0; text-align: center; font-size: 13px; color: #ccc; text-shadow: 0 1px 3px #000; }
   .view .x { position: absolute; top: 6px; right: 8px; width: 44px; height: 44px; border: 0; border-radius: 22px;
     background: rgba(0,0,0,.45); color: #fff; font-size: 24px; }
@@ -44,6 +56,19 @@
 <div class="msg" id="msg"><div class="spin"></div><b>写真を準備しています</b>古い工事は、初めて開く時だけ<br>1〜3 分かかることがあります。</div>
 <div class="grid" id="grid"></div>
 <div class="view" id="view"><img id="big" alt=""><div class="cnt" id="pos"></div><button class="x" id="close" type="button">✕</button></div>
+
+<div class="tip" id="tipGrid" style="animation-duration:6s">
+  <div><span class="i">👆</span><span>写真を押すと<b>大きく</b>見られます</span></div>
+  <div><span class="i">▦</span><span>右上の「1 列 / 2 列」で<b>並び方</b>を変えられます</span></div>
+  <div class="bar" style="animation-duration:6s"></div>
+</div>
+<div class="tip" id="tipView">
+  <div><span class="i">↔</span><span><b>左右</b>にｽﾜｲﾌﾟで前後の写真へ</span></div>
+  <div><span class="i">🔍</span><span><b>2 本指</b>で広げると拡大 (2 回ﾀｯﾌﾟでも拡大・戻す)</span></div>
+  <div><span class="i">↓</span><span><b>下</b>にｽﾜｲﾌﾟか ✕ で一覧に戻る</span></div>
+  <div class="bar" style="animation-duration:6s"></div>
+</div>
+
 <script>
 (function () {
   'use strict';
@@ -55,6 +80,19 @@
   var photos = [], cur = 0, busyTries = 0;
   var thumb = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w900'; };
   var full = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w1800'; };
+
+  // ---- 使い方の案内: 数秒だけ出して消す (押しても消える) ----
+  var tipTimers = {};
+  function tip(id, ms) {
+    var el = $(id);
+    el.classList.remove('on'); void el.offsetWidth;   // ﾊﾞｰのｱﾆﾒｰｼｮﾝをやり直す
+    el.classList.add('on');
+    clearTimeout(tipTimers[id]);
+    tipTimers[id] = setTimeout(function () { el.classList.remove('on'); }, ms);
+  }
+  ['tipGrid', 'tipView'].forEach(function (id) {
+    $(id).addEventListener('click', function () { $(id).classList.remove('on'); });
+  });
 
   function fail(m) { $('msg').innerHTML = '<b>写真を開けませんでした</b>' + m + '<br>電波の良い所でもう一度開いてください。'; }
 
@@ -86,16 +124,38 @@
       im.addEventListener('click', function () { open(i); });
       g.appendChild(im);
     });
+    tip('tipGrid', 6000);
   }
 
-  // ---- 全画面: 左右にｽﾜｲﾌﾟで前後、下へｽﾜｲﾌﾟか ✕ で閉じる ----
+  // ---- 全画面: 拡大 (2 本指 / 2 回ﾀｯﾌﾟ / PC はﾎｲｰﾙ)、等倍の時だけ左右で前後・下で閉じる ----
+  var big = $('big'), view = $('view');
+  var S = 1, TX = 0, TY = 0;            // 今の倍率と移動量
+  var MAXS = 5;
+  function apply() { big.style.transform = 'translate(' + TX + 'px,' + TY + 'px) scale(' + S + ')'; }
+  function clampPan() {
+    var mx = view.clientWidth * (S - 1) / 2, my = view.clientHeight * (S - 1) / 2;
+    TX = Math.max(-mx, Math.min(mx, TX)); TY = Math.max(-my, Math.min(my, TY));
+  }
+  function resetZoom() { S = 1; TX = 0; TY = 0; apply(); }
+  // 画面の点 (px,py) を中心に倍率を s にする
+  function zoomAt(s, px, py) {
+    s = Math.max(1, Math.min(MAXS, s));
+    var cx = px - view.clientWidth / 2, cy = py - view.clientHeight / 2;
+    TX = cx - (cx - TX) * (s / S); TY = cy - (cy - TY) * (s / S); S = s;
+    if (S === 1) { TX = 0; TY = 0; }
+    clampPan(); apply();
+  }
+
+  var viewTipShown = false;
   function open(i) {
-    cur = i; $('view').classList.add('on'); paint();
+    cur = i; view.classList.add('on'); paint();
     history.pushState({ v: 1 }, '');   // ｽﾏﾎの「戻る」で一覧へ戻れるように
+    if (!viewTipShown) { viewTipShown = true; tip('tipView', 6000); }
   }
   function paint() {
+    resetZoom();
     // 一覧で読み込み済みの写真をすぐ出し、高画質が届いたら差し替える (読み込み中に黒い画面にしない)
-    var id = photos[cur], big = $('big');
+    var id = photos[cur];
     big.src = thumb(id);
     var hi = new Image();
     hi.onload = function () { if (photos[cur] === id) big.src = hi.src; };
@@ -103,24 +163,84 @@
     $('pos').textContent = (cur + 1) + ' / ' + photos.length;
     [cur - 1, cur + 1].forEach(function (j) { if (j >= 0 && j < photos.length) { var p = new Image(); p.src = full(photos[j]); } });
   }
-  function close(fromPop) { $('view').classList.remove('on'); if (!fromPop && history.state && history.state.v) history.back(); }
+  function close(fromPop) { view.classList.remove('on'); resetZoom(); if (!fromPop && history.state && history.state.v) history.back(); }
   function step(d) { var n = cur + d; if (n < 0 || n >= photos.length) return; cur = n; paint(); }
-  window.addEventListener('popstate', function () { if ($('view').classList.contains('on')) close(true); });
-  $('close').addEventListener('click', function () { close(false); });
-  var sx = 0, sy = 0;
-  $('view').addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  $('view').addEventListener('touchend', function (e) {
-    var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
-    else if (dy > 90) close(false);
+  window.addEventListener('popstate', function () { if (view.classList.contains('on')) close(true); });
+  $('close').addEventListener('click', function (e) { e.stopPropagation(); close(false); });
+
+  // ﾀｯﾁ操作
+  var t0 = null, pinch = null, lastTap = 0, moved = false;
+  function dist(a, b) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
+  view.addEventListener('touchstart', function (e) {
+    if (e.target.id === 'close') return;
+    if (e.touches.length === 2) {
+      var a = e.touches[0], b = e.touches[1];
+      pinch = { d: dist(a, b), s: S, mx: (a.clientX + b.clientX) / 2, my: (a.clientY + b.clientY) / 2, tx: TX, ty: TY };
+      t0 = null;
+    } else if (e.touches.length === 1) {
+      t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY, tx: TX, ty: TY, time: Date.now() };
+      moved = false;
+    }
+  }, { passive: true });
+  view.addEventListener('touchmove', function (e) {
+    if (pinch && e.touches.length === 2) {
+      var a = e.touches[0], b = e.touches[1];
+      var s = Math.max(1, Math.min(MAXS, pinch.s * dist(a, b) / pinch.d));
+      var mx = (a.clientX + b.clientX) / 2, my = (a.clientY + b.clientY) / 2;
+      var cx = pinch.mx - view.clientWidth / 2, cy = pinch.my - view.clientHeight / 2;
+      TX = cx - (cx - pinch.tx) * (s / pinch.s) + (mx - pinch.mx);
+      TY = cy - (cy - pinch.ty) * (s / pinch.s) + (my - pinch.my);
+      S = s; if (S === 1) { TX = 0; TY = 0; }
+      clampPan(); apply();
+    } else if (t0 && e.touches.length === 1) {
+      var dx = e.touches[0].clientX - t0.x, dy = e.touches[0].clientY - t0.y;
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) moved = true;
+      if (S > 1) { TX = t0.tx + dx; TY = t0.ty + dy; clampPan(); apply(); }   // 拡大中は写真を動かす
+    }
+  }, { passive: true });
+  view.addEventListener('touchend', function (e) {
+    if (e.target.id !== 'close' && e.cancelable) e.preventDefault();   // ﾀｯﾁの後に来るｸﾘｯｸ (PC 用の前後送り) を止める
+    if (pinch) { if (e.touches.length < 2) pinch = null; t0 = null; return; }
+    if (!t0) return;
+    var x = e.changedTouches[0].clientX, y = e.changedTouches[0].clientY;
+    var dx = x - t0.x, dy = y - t0.y;
+    if (!moved) {
+      // 2 回ﾀｯﾌﾟ: 拡大 ⇔ 等倍
+      var now = Date.now();
+      if (now - lastTap < 300) { if (S > 1) resetZoom(); else zoomAt(2.5, x, y); lastTap = 0; }
+      else lastTap = now;
+    } else if (S === 1) {
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+      else if (dy > 90) close(false);
+    }
+    t0 = null;
   });
-  $('big').addEventListener('click', function (e) {   // PC: 左半分で前、右半分で次
+  // PC: ﾎｲｰﾙで拡大縮小、拡大中はﾄﾞﾗｯｸﾞで移動、等倍の時はｸﾘｯｸの左半分で前・右半分で次
+  view.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    zoomAt(S * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+  }, { passive: false });
+  var drag = null, dragged = false;
+  big.addEventListener('mousedown', function (e) { if (S > 1) { drag = { x: e.clientX, y: e.clientY, tx: TX, ty: TY }; dragged = false; e.preventDefault(); } });
+  window.addEventListener('mousemove', function (e) {
+    if (!drag) return;
+    TX = drag.tx + e.clientX - drag.x; TY = drag.ty + e.clientY - drag.y;
+    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) dragged = true;
+    clampPan(); apply();
+  });
+  window.addEventListener('mouseup', function () { drag = null; });
+  big.addEventListener('click', function (e) {
+    if (e.pointerType === 'touch' || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return;   // ﾀｯﾁは上で処理
+    if (dragged) { dragged = false; return; }
+    if (S > 1) return;
     step(e.clientX < window.innerWidth / 2 ? -1 : 1);
   });
+  big.addEventListener('dblclick', function (e) { if (S > 1) resetZoom(); else zoomAt(2.5, e.clientX, e.clientY); });
   document.addEventListener('keydown', function (e) {
-    if (!$('view').classList.contains('on')) return;
+    if (!view.classList.contains('on')) return;
     if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'Escape') close(false);
   });
+
   // 2 列 ⇔ 1 列
   $('cols').addEventListener('click', function () {
     var one = $('grid').classList.toggle('one');
