@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>工事の写真</title>
+<style>
+  :root { --bg: #111418; --text: #e8eaed; --sub: #9aa3ad; --blue: #5b9cf5; --cell: #22272e; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
+  .head { position: sticky; top: 0; z-index: 2; padding: 10px 12px; background: rgba(17,20,24,.92);
+    backdrop-filter: blur(6px); display: flex; align-items: center; gap: 10px; }
+  .head .t { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head .n { font-size: 13px; color: var(--sub); white-space: nowrap; }
+  .head button { border: 1px solid #3a414b; background: #1b2026; color: var(--text); border-radius: 10px;
+    padding: 6px 10px; font-size: 14px; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; }
+  .grid.one { grid-template-columns: 1fr; }
+  .grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--cell); border-radius: 6px; }
+  .grid.one img { aspect-ratio: auto; }
+  .msg { text-align: center; padding: 60px 20px; color: var(--sub); font-size: 16px; line-height: 1.7; }
+  .msg b { display: block; color: var(--text); font-size: 20px; margin-bottom: 8px; }
+  .spin { width: 42px; height: 42px; margin: 0 auto 14px; border-radius: 50%;
+    border: 5px solid rgba(91,156,245,.25); border-top-color: var(--blue); animation: r 1s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  /* 全画面で 1 枚ずつ */
+  .view { position: fixed; inset: 0; z-index: 10; background: #000; display: none; touch-action: none; }
+  .view.on { display: block; }
+  .view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+  .view .cnt { position: absolute; top: 10px; left: 0; right: 0; text-align: center; font-size: 13px; color: #ccc; text-shadow: 0 1px 3px #000; }
+  .view .x { position: absolute; top: 6px; right: 8px; width: 44px; height: 44px; border: 0; border-radius: 22px;
+    background: rgba(0,0,0,.45); color: #fff; font-size: 24px; }
+</style>
+</head>
+<body>
+<div class="head">
+  <div class="t" id="title">工事の写真</div>
+  <div class="n" id="count"></div>
+  <button type="button" id="cols">1 列</button>
+</div>
+<div class="msg" id="msg"><div class="spin"></div><b>写真を準備しています</b>古い工事は、初めて開く時だけ<br>1〜3 分かかることがあります。</div>
+<div class="grid" id="grid"></div>
+<div class="view" id="view"><img id="big" alt=""><div class="cnt" id="pos"></div><button class="x" id="close" type="button">✕</button></div>
+<script>
+(function () {
+  'use strict';
+  // 写真取込 Web App (deploy AKfycbzyVW_K8V_…)。?api= で差し替え可。
+  var DEFAULT_API = 'https://script.google.com/macros/s/AKfycbzyVW_K8V_-hY5hOjDs5gGtefpwGrQZToM_hoHiJ7y7Y2I8W9cXuRKeZo4e1Mpm_A6RRA/exec';
+  var q = new URLSearchParams(location.search);
+  var K = (q.get('k') || '').trim(), T = q.get('t') || '', API = q.get('api') || DEFAULT_API;
+  var $ = function (id) { return document.getElementById(id); };
+  var photos = [], cur = 0, busyTries = 0;
+  var thumb = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w900'; };
+  var full = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w2400'; };
+
+  function fail(m) { $('msg').innerHTML = '<b>写真を開けませんでした</b>' + m + '<br>電波の良い所でもう一度開いてください。'; }
+
+  function load() {
+    fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow',
+                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                 body: JSON.stringify({ action: 'mWorkerPhotos', t: T, k: K }) })
+      .then(function (r) { if (!r.ok) throw new Error('通信ｴﾗｰ ' + r.status); return r.json(); })
+      .then(function (r) {
+        if (r.status === 'partial') { load(); return; }   // 写真が多い: 続きを準備
+        if (r.status === 'busy' && busyTries < 8) { busyTries++; setTimeout(load, 10000); return; }
+        if (!r.photos) throw new Error(r.message || r.status || '不明');
+        show(r);
+      })
+      .catch(function (e) { fail(String(e && e.message || e)); });
+  }
+
+  function show(r) {
+    photos = r.photos;
+    $('title').textContent = r.meishou || ('工事NO. ' + K);
+    document.title = '写真 ' + (r.meishou || K);
+    $('count').textContent = photos.length + ' 枚';
+    if (!photos.length) { $('msg').innerHTML = '<b>写真がありません</b>'; return; }
+    $('msg').style.display = 'none';
+    var g = $('grid');
+    photos.forEach(function (id, i) {
+      var im = document.createElement('img');
+      im.loading = 'lazy'; im.alt = ''; im.src = thumb(id);
+      im.addEventListener('click', function () { open(i); });
+      g.appendChild(im);
+    });
+  }
+
+  // ---- 全画面: 左右にｽﾜｲﾌﾟで前後、下へｽﾜｲﾌﾟか ✕ で閉じる ----
+  function open(i) {
+    cur = i; $('view').classList.add('on'); paint();
+    history.pushState({ v: 1 }, '');   // ｽﾏﾎの「戻る」で一覧へ戻れるように
+  }
+  function paint() {
+    $('big').src = full(photos[cur]);
+    $('pos').textContent = (cur + 1) + ' / ' + photos.length;
+    [cur - 1, cur + 1].forEach(function (j) { if (j >= 0 && j < photos.length) { var p = new Image(); p.src = full(photos[j]); } });
+  }
+  function close(fromPop) { $('view').classList.remove('on'); if (!fromPop && history.state && history.state.v) history.back(); }
+  function step(d) { var n = cur + d; if (n < 0 || n >= photos.length) return; cur = n; paint(); }
+  window.addEventListener('popstate', function () { if ($('view').classList.contains('on')) close(true); });
+  $('close').addEventListener('click', function () { close(false); });
+  var sx = 0, sy = 0;
+  $('view').addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  $('view').addEventListener('touchend', function (e) {
+    var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+    else if (dy > 90) close(false);
+  });
+  $('big').addEventListener('click', function (e) {   // PC: 左半分で前、右半分で次
+    step(e.clientX < window.innerWidth / 2 ? -1 : 1);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!$('view').classList.contains('on')) return;
+    if (e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'Escape') close(false);
+  });
+  // 2 列 ⇔ 1 列
+  $('cols').addEventListener('click', function () {
+    var one = $('grid').classList.toggle('one');
+    $('cols').textContent = one ? '2 列' : '1 列';
+    try { localStorage.setItem('kp_cols', one ? '1' : '2'); } catch (e) {}
+  });
+  try { if (localStorage.getItem('kp_cols') === '1') { $('grid').classList.add('one'); $('cols').textContent = '2 列'; } } catch (e) {}
+
+  if (!K || !T) { fail('AppSheet のﾎﾞﾀﾝから開いてください。'); return; }
+  load();
+})();
+</script>
+</body>
+</html>
