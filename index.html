@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
 <title>写真まとめて送る</title>
 <style>
   :root {
@@ -75,12 +76,13 @@
 <script>
 (function () {
   'use strict';
-  // 写真取込 Web App (deploy AKfycbzyVW_K8V_…)。?api= で差し替え可。
+  // 写真取込 Web App (deploy AKfycbzyVW_K8V_…)。送り先は固定 (12/04 PC道具ﾁｪｯｸ T-01: 前は ?api= で
+  // よその URL に差し替えられ、写真・ﾄｰｸﾝがそこへ送られる恐れがあった。試験で変える時はこの行を直す)
   var DEFAULT_API = 'https://script.google.com/macros/s/AKfycbzyVW_K8V_-hY5hOjDs5gGtefpwGrQZToM_hoHiJ7y7Y2I8W9cXuRKeZo4e1Mpm_A6RRA/exec';
   var MAX_SIDE = 1600, JPEG_Q = 0.85, PARALLEL = 3;
 
   var q = new URLSearchParams(location.search);
-  var K = (q.get('k') || '').trim(), T = q.get('t') || '', API = q.get('api') || DEFAULT_API;
+  var K = (q.get('k') || '').trim(), T = q.get('t') || '', API = DEFAULT_API;
   var U = (q.get('u') || '').trim();   // 上げた人のﾒｰﾙ (AppSheet の USEREMAIL()。ｱｯﾌﾟﾛｰﾄﾞ通知ﾒｰﾙ用)
 
   var $ = function (id) { return document.getElementById(id); };

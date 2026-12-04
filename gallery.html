@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
 <title>工事の写真</title>
 <style>
   :root { --bg: #111418; --text: #e8eaed; --sub: #9aa3ad; --blue: #5b9cf5; --cell: #22272e; }
@@ -72,10 +73,11 @@
 <script>
 (function () {
   'use strict';
-  // 写真取込 Web App (deploy AKfycbzyVW_K8V_…)。?api= で差し替え可。
+  // 写真取込 Web App (deploy AKfycbzyVW_K8V_…)。送り先は固定 (12/04 PC道具ﾁｪｯｸ T-01: 前は ?api= で
+  // よその URL に差し替えられ、写真・ﾄｰｸﾝがそこへ送られる恐れがあった。試験で変える時はこの行を直す)
   var DEFAULT_API = 'https://script.google.com/macros/s/AKfycbzyVW_K8V_-hY5hOjDs5gGtefpwGrQZToM_hoHiJ7y7Y2I8W9cXuRKeZo4e1Mpm_A6RRA/exec';
   var q = new URLSearchParams(location.search);
-  var K = (q.get('k') || '').trim(), T = q.get('t') || '', API = q.get('api') || DEFAULT_API;
+  var K = (q.get('k') || '').trim(), T = q.get('t') || '', API = DEFAULT_API;
   var $ = function (id) { return document.getElementById(id); };
   var photos = [], cur = 0, busyTries = 0;
   var thumb = function (id) { return 'https://lh3.googleusercontent.com/d/' + id + '=w900'; };
@@ -94,7 +96,13 @@
     $(id).addEventListener('click', function () { $(id).classList.remove('on'); });
   });
 
-  function fail(m) { $('msg').innerHTML = '<b>写真を開けませんでした</b>' + m + '<br>電波の良い所でもう一度開いてください。'; }
+  function fail(m) {   // 返事の文は HTML として入れない (T-01)
+    var b = document.createElement('b'); b.textContent = '写真を開けませんでした';
+    var el = $('msg'); el.textContent = ''; el.appendChild(b);
+    el.appendChild(document.createTextNode(String(m)));
+    el.appendChild(document.createElement('br'));
+    el.appendChild(document.createTextNode('電波の良い所でもう一度開いてください。'));
+  }
 
   function load() {
     fetch(API, { method: 'POST', credentials: 'omit', redirect: 'follow',
@@ -111,7 +119,7 @@
   }
 
   function show(r) {
-    photos = r.photos;
+    photos = (r.photos || []).filter(function (id) { return /^[\w-]{10,}$/.test(String(id)); });   // Drive のﾌｧｲﾙ ID の形だけ (T-01)
     $('title').textContent = r.meishou || ('工事NO. ' + K);
     document.title = '写真 ' + (r.meishou || K);
     $('count').textContent = photos.length + ' 枚';
