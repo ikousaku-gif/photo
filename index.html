@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<title>写真まとめて送る</title>
+<title>写真・動画をまとめて送る</title>
 <style>
   :root {
     --bg: #f3f5f8; --card: #ffffff; --text: #1f2328; --sub: #5f6873;
@@ -40,11 +40,13 @@
   .fill { height: 100%; width: 0; background: var(--blue); transition: width .3s; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
   .cell { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: #dfe3e8; }
-  .cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cell img, .cell video { width: 100%; height: 100%; object-fit: cover; display: block; }
   .cell .tag { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 4px; font-size: 12px;
     font-weight: 700; text-align: center; color: #fff; background: rgba(0,0,0,.55); }
   .cell.ok .tag { background: rgba(30,126,52,.9); }
   .cell.ng .tag { background: rgba(179,38,30,.92); }
+  .cell.vid::before { content: '▶ 動画'; position: absolute; left: 4px; top: 4px; z-index: 1; padding: 1px 6px; border-radius: 7px;
+    background: #c62828; color: #fff; font-size: 11px; font-weight: 700; }
   .cell.ng { outline: 3px solid var(--red); }
   .again { display: none; width: 100%; margin-top: 14px; min-height: 56px; border-radius: 12px;
     border: 2px solid var(--blue); background: var(--card); color: var(--blue); font-size: 18px; font-weight: 700; }
@@ -60,17 +62,18 @@
 <div class="wrap">
   <div class="kouji"><div class="no" id="no">工事NO. ―</div><div class="name" id="name">読み込み中…</div></div>
 
-  <label class="pick" id="pickBtn" for="picker" aria-disabled="true">📷 写真を選ぶ</label>
-  <input id="picker" type="file" accept="image/*" multiple hidden>
-  <p class="hint">何枚でもまとめて選べます (PC は画面に写真をﾄﾞﾛｯﾌﾟでも可)。送り終わるまでこの画面のままにしてください。</p>
+  <label class="pick" id="pickBtn" for="picker" aria-disabled="true">📷 写真・動画を選ぶ</label>
+  <input id="picker" type="file" accept="image/*,video/*" multiple hidden>
+  <p class="hint">何枚でもまとめて選べます (PC は画面にﾄﾞﾛｯﾌﾟでも可)。送り終わるまでこの画面のままにしてください。</p>
 
   <div class="banner" id="banner"></div>
   <div class="status" id="status">準備中…</div>
+  <p class="hint" id="hintVid" style="display:none;margin:10px 0 0">動画は、Drive の準備が済むまで数分間は再生できないことがあります。</p>
   <div class="track"><div class="fill" id="fill"></div></div>
   <div class="grid" id="grid"></div>
-  <button class="again" id="again" type="button">📷 続けて写真を選ぶ</button>
+  <button class="again" id="again" type="button">📷 続けて選ぶ</button>
 
-  <p class="note">写真は送る前にこのｽﾏﾎの中で小さくしてから送ります (長い辺 1600px)。<br>終わったら「戻る」で AppSheet に戻ってください。</p>
+  <p class="note">写真は送る前にこのｽﾏﾎの中で小さくしてから送ります (長い辺 1600px)。<br>動画は元の大きさのまま送ります (1 本 300MB まで)。大きい動画は Wi-Fi がおすすめです。<br>終わったら「戻る」で AppSheet に戻ってください。</p>
 </div>
 
 <script>
@@ -80,6 +83,14 @@
   // よその URL に差し替えられ、写真・ﾄｰｸﾝがそこへ送られる恐れがあった。試験で変える時はこの行を直す)
   var DEFAULT_API = 'https://script.google.com/macros/s/AKfycbzyVW_K8V_-hY5hOjDs5gGtefpwGrQZToM_hoHiJ7y7Y2I8W9cXuRKeZo4e1Mpm_A6RRA/exec';
   var MAX_SIDE = 1600, JPEG_Q = 0.85, PARALLEL = 3;
+  // 動画: GAS を通さず Drive の受け口へ直接、順番に送る。1 回分は 256KB の倍数でないと Drive が受け取らない
+  var VID_MAX = 300 * 1024 * 1024, VID_CHUNK = 8 * 1024 * 1024;
+  var VID_MIME = { mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', '3gp': 'video/3gpp', webm: 'video/webm', avi: 'video/x-msvideo', mkv: 'video/x-matroska' };
+  // 種類が空のｽﾏﾎもあるので、その時は拡張子で見分ける
+  function vidMime(f) {
+    if (/^video\//.test(f.type)) return f.type.split(';')[0];
+    return f.type ? '' : (VID_MIME[(String(f.name).match(/\.(\w+)$/) || ['', ''])[1].toLowerCase()] || '');
+  }
 
   var q = new URLSearchParams(location.search);
   var K = (q.get('k') || '').trim(), T = q.get('t') || '', API = DEFAULT_API;
@@ -88,6 +99,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var statusEl = $('status'), fillEl = $('fill'), gridEl = $('grid'), pickBtn = $('pickBtn'), picker = $('picker'), againBtn = $('again');
 
+  var vqueue = [], vactive = null, vfrac = 0, hasVid = false, imported = 0;   // 動画は 1 本ずつ、写真の後に送る
   var queue = [], retrying = 0, active = 0, total = 0, saved = 0, failed = 0, busy = false, importing = false, t0 = 0;
 
   function setStatus(t, cls) { statusEl.textContent = t; statusEl.className = 'status' + (cls ? ' ' + cls : ''); }
@@ -101,6 +113,19 @@
     if (sub) { var s = document.createElement('small'); s.textContent = sub; b.appendChild(s); }
   }
   function bar(p) { fillEl.style.width = Math.max(0, Math.min(100, p)) + '%'; }
+  function unit() { return hasVid ? ' 件' : ' 枚'; }
+  // 送っている間は画面が自動で消えないようにする (消えると送信が止まるｽﾏﾎがある)
+  var wake = null;
+  function keepAwake(on) {
+    try {
+      if (on && !wake && navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) {
+        if (!busy) { w.release(); return; }
+        wake = w; w.addEventListener('release', function () { wake = null; });
+      }).catch(function () {});
+      if (!on && wake) { wake.release(); wake = null; }
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && busy) keepAwake(true); });
   function enablePick(on) { pickBtn.setAttribute('aria-disabled', on ? 'false' : 'true'); }
 
   function call(body) {
@@ -143,10 +168,14 @@
   }
 
   function addCell(file) {
-    var d = document.createElement('div'); d.className = 'cell';
-    var img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
-    img.src = URL.createObjectURL(file);
-    img.onload = function () { URL.revokeObjectURL(img.src); };
+    var d = document.createElement('div'), v = !!vidMime(file); d.className = 'cell' + (v ? ' vid' : '');
+    var img = document.createElement(v ? 'video' : 'img');
+    if (v) { img.muted = true; img.playsInline = true; img.preload = 'metadata'; img.src = URL.createObjectURL(file) + '#t=0.1'; }
+    else {
+      img.alt = ''; img.loading = 'lazy';
+      img.src = URL.createObjectURL(file);
+      img.onload = function () { URL.revokeObjectURL(img.src); };
+    }
     var tag = document.createElement('div'); tag.className = 'tag'; tag.textContent = '待ち';
     d.appendChild(img); d.appendChild(tag); gridEl.appendChild(d);
     return { el: d, tag: tag };
@@ -156,13 +185,15 @@
     var n = 0;
     for (var i = 0; i < list.length; i++) {
       var f = list[i];
+      if (vidMime(f)) { hasVid = true; vqueue.push({ file: f, cell: addCell(f), tries: 0 }); n++; continue; }
       if (f.type && !/^image\//.test(f.type)) continue;
       queue.push({ file: f, cell: addCell(f), tries: 0 }); n++;
     }
     if (!n) return;
     if (!t0) t0 = Date.now();
     total += n; busy = true;
-    banner('wait', '⚠ まだ閉じないでください', '写真を送っています');
+    banner('wait', '⚠ まだ閉じないでください', '送っています');
+    keepAwake(true);
     againBtn.style.display = 'none';
     enablePick(false);
     pump();
@@ -170,11 +201,10 @@
 
   function pump() {
     while (active < PARALLEL && queue.length) send(queue.shift());
-    if (active || queue.length || retrying) {
+    if (!active && !queue.length && !retrying && !vactive && vqueue.length) sendVideo(vqueue.shift());
+    if (active || queue.length || retrying || vactive || vqueue.length) {
       busy = true;
-      banner('wait', '⚠ まだ閉じないでください', '写真を送っています ' + saved + ' / ' + total + ' 枚');
-      setStatus('⬆ 送信中 ' + saved + ' / ' + total + ' 枚');
-      bar(total ? saved / total * 80 : 0);
+      showSending();
     } else {
       startImport();
     }
@@ -207,10 +237,68 @@
     });
   }
 
+  function showSending() {
+    banner('wait', '⚠ まだ閉じないでください', (hasVid ? '写真・動画' : '写真') + 'を送っています ' + saved + ' / ' + total + unit());
+    setStatus('⬆ 送信中 ' + saved + ' / ' + total + unit() + (vactive ? '　動画 ' + Math.round(vfrac * 100) + '%' : ''));
+    bar(total ? (saved + (vactive ? vfrac : 0)) / total * 80 : 0);
+  }
+
+  // ---- 動画 1 本 ----
+  function cellDone(job, ok, text) { job.cell.el.className = 'cell vid ' + (ok ? 'ok' : 'ng'); job.cell.tag.textContent = text; }
+  function fatal(m) { var e = new Error(m); e.fatal = true; return e; }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function put(url, range, body) {
+    var ac = new AbortController(), tm = setTimeout(function () { ac.abort(); }, 300000);
+    return fetch(url, { method: 'PUT', credentials: 'omit', headers: { 'Content-Range': range }, body: body, signal: ac.signal })
+      .finally(function () { clearTimeout(tm); });
+  }
+  // 受け口へ順番に送る。電波が切れたら「どこまで届いたか」を聞いて続きから
+  async function putAll(url, f, onPos) {
+    var n = f.size, pos = 0, ask = false, bad = 0;
+    for (;;) {
+      var r = null;
+      try {
+        if (ask) r = await put(url, 'bytes */' + n, null);
+        else { var end = Math.min(n, pos + VID_CHUNK); r = await put(url, 'bytes ' + pos + '-' + (end - 1) + '/' + n, f.slice(pos, end)); }
+      } catch (e) { r = null; }
+      if (r && r.ok) return;                       // 全部届いた
+      if (r && r.status === 308) {                 // 続きをどうぞ (Range = 届いた所まで)
+        var g = r.headers.get('Range'), np = g ? Number(g.split('-')[1]) + 1 : 0;
+        if (np > pos) bad = 0; else if (!ask) bad++;
+        if (bad > 15) throw new Error('進まない');
+        pos = np; ask = false; onPos(pos / n); continue;
+      }
+      if (r && r.status < 500 && r.status !== 429 && r.status !== 408) throw new Error('受け口ｴﾗｰ ' + r.status);
+      if (++bad > 15) throw new Error('電波が切れています');
+      ask = true; onPos(pos / n, true);
+      await wait(Math.min(20000, 1500 * bad));
+    }
+  }
+  async function sendVideo(job) {
+    vactive = job; vfrac = 0; job.cell.tag.textContent = '送信中';
+    var f = job.file;
+    try {
+      if (f.size > VID_MAX) throw fatal('大きすぎ');
+      var s = await call({ action: 'mVidStart', name: f.name, size: f.size, mimeType: vidMime(f) });
+      if (!s || s.status !== 'ok' || !/^https:\/\/www\.googleapis\.com\//.test(String(s.url))) throw new Error((s && s.message) || '受け口を作れません');
+      await putAll(s.url, f, function (p, off) {
+        vfrac = p; job.cell.tag.textContent = (off ? '電波待ち ' : '') + Math.round(p * 100) + '%'; showSending();
+      });
+      for (var i = 0; i < 3; i++) { try { await call({ action: 'mVidDone' }); break; } catch (e) { await wait(2000); } }
+      vactive = null; saved++; cellDone(job, true, '✔ OK');
+    } catch (e) {
+      console.log(e); vactive = null;
+      if (!e.fatal && job.tries < 1) { job.tries++; job.cell.tag.textContent = 'やり直し'; vqueue.push(job); await wait(3000); }
+      else { failed++; total--; cellDone(job, false, e.fatal ? '✖ 300MB 超' : '✖ 失敗'); }
+    }
+    pump();
+  }
+
   // ---- 全部送ったら 1 回だけ取込 ----
   function startImport(tryNo) {
     if (importing) return;
-    if (!saved) { finish(null); return; }
+    keepAwake(false);
+    if (!saved) { busy = false; finish(null); return; }
     importing = true; tryNo = tryNo || 0;
     // 写真は全部 GAS に届いた。ここから先は閉じても GAS が続ける (途中で止まっても 5 分おきの見回りが拾う)
     busy = false;
@@ -225,7 +313,10 @@
         setTimeout(function () { startImport(tryNo + 1); }, 10000);
         return;
       }
+      // 数が多くて GAS が時間で区切った: 残りをもう一度
+      if (r && r.status === 'partial') { imported += r.processed || 0; startImport(0); return; }
       if (!r || r.status !== 'complete') throw new Error((r && (r.message || r.status)) || '取込失敗');
+      r.processed = (r.processed || 0) + imported;
       finish(r);
     }).catch(function (e) {
       stopPoll(); importing = false;
@@ -261,26 +352,28 @@
     var n = (r && r.processed) || saved, sec = Math.round((Date.now() - t0) / 1000);
     if (n) {
       banner('ok', '✔ 完了しました。閉じてOK', '');
-      setStatus('✅ ' + n + ' 枚 送りました (' + sec + ' 秒)' + (failed ? '　※失敗 ' + failed + ' 枚' : ''), failed ? 'err' : 'done');
+      setStatus('✅ ' + n + unit() + ' 送りました (' + sec + ' 秒)' + (failed ? '　※失敗 ' + failed + unit() : ''), failed ? 'err' : 'done');
     } else {
       banner('', '');
-      setStatus('✖ 送れませんでした (失敗 ' + failed + ' 枚)', 'err');
+      setStatus('✖ 送れませんでした (失敗 ' + failed + unit() + ')', 'err');
     }
     bar(100);
     try { navigator.vibrate && navigator.vibrate([120, 80, 120]); } catch (e) {}
-    queue = []; total = 0; saved = 0; failed = 0; t0 = 0; busy = false;
+    if (hasVid && n) $('hintVid').style.display = 'block';
+    queue = []; vqueue = []; hasVid = false; imported = 0; total = 0; saved = 0; failed = 0; t0 = 0; busy = false;
     enablePick(true);
     againBtn.style.display = 'block';
   }
   function fail(msg) {
     // 写真は受け口に届いているので、閉じても 5 分おきの見回りが取り込む
-    banner('ok', '✔ 写真は届いています。閉じてOK', '取込は 15 分ほどで自動でやり直します');
+    banner('ok', '✔ 届いています。閉じてOK', '取込は 15 分ほどで自動でやり直します');
     setStatus('❌ ' + msg, 'err');
+    vqueue = []; hasVid = false; imported = 0; total = 0; saved = 0; failed = 0; t0 = 0;
     busy = false; enablePick(true); againBtn.style.display = 'block';
   }
 
   picker.addEventListener('change', function () { addFiles(picker.files); picker.value = ''; });
-  againBtn.addEventListener('click', function () { gridEl.innerHTML = ''; bar(0); banner('', ''); picker.click(); });
+  againBtn.addEventListener('click', function () { gridEl.innerHTML = ''; bar(0); banner('', ''); $('hintVid').style.display = 'none'; picker.click(); });
   // PC: 画面のどこに写真をﾄﾞﾛｯﾌﾟしても受け付ける (選べる時だけ)
   document.addEventListener('dragover', function (e) { e.preventDefault(); });
   document.addEventListener('drop', function (e) {
@@ -301,7 +394,7 @@
     if (!r || r.status !== 'ok') throw new Error((r && r.message) || '確認できません');
     $('name').textContent = [r.meishou, r.meishou2].filter(Boolean).join('　') || '(名称なし)';
     document.title = '写真 ' + K;
-    setStatus('「📷 写真を選ぶ」を押してください');
+    setStatus('「📷 写真・動画を選ぶ」を押してください');
     enablePick(true);
   }).catch(function (e) {
     $('name').textContent = '―';
